@@ -15,6 +15,7 @@ export const defaults: Options = {
   breakpoints: [],
 };
 type Report = {
+  tools_only?: boolean;
   errors: string[];
   versions: Record<string, string>;
   diff?: string;
@@ -73,6 +74,9 @@ export function Lab({
   const [question, ask] = useState(""),
     [reply, answer] = useState("");
   const [failure, setFailure] = useState("");
+  const [toolsOnly, setToolsOnly] = useState(false);
+  const canCheckTools = !target && !options.ollama && report?.tools_only;
+  const checkTools = canCheckTools && toolsOnly;
   useEffect(() => {
     let live = true;
     Promise.all([
@@ -138,6 +142,8 @@ export function Lab({
                   change(o);
                   if (k === "ollama") {
                     setTarget("");
+                    setToolsOnly(false);
+                    setRows([]);
                     perform(async () =>
                       setReport(
                         await api("readiness", { ...ctx, ollama: o.ollama }),
@@ -234,6 +240,7 @@ export function Lab({
               onChange={(e) => {
                 const t = e.target.value;
                 setTarget(t);
+                setToolsOnly(false);
                 setReport(undefined);
                 setRows([]);
                 perform(async () =>
@@ -311,6 +318,20 @@ export function Lab({
           </button>
           {reply && <pre>{reply}</pre>}
           <h3>Regression tests</h3>
+          {canCheckTools && (
+            <label className="tick">
+              <input
+                type="checkbox"
+                disabled={busy}
+                checked={toolsOnly}
+                onChange={(e) => {
+                  setToolsOnly(e.target.checked);
+                  setRows([]);
+                }}
+              />
+              Fast tool check (skips the framework)
+            </label>
+          )}
           <small>
             Each case needs input and expected output. With a comparison target,
             expected is optional. Runs use saved project connections and may
@@ -372,7 +393,7 @@ export function Lab({
                 perform(async () => {
                   setRows([]);
                   const data = JSON.parse(cases);
-                  const allow = await api<string[]>("effects", ctx);
+                  const allow = checkTools ? [] : await api<string[]>("effects", ctx);
                   if (
                     allow.length &&
                     !confirm(
@@ -387,13 +408,13 @@ export function Lab({
                       target,
                       cases: data,
                       allow,
-                      options,
+                      options: { ...options, tools_only: checkTools },
                     }),
                   );
                 })
               }
             >
-              {target ? "Compare outputs" : "Run cases"}
+              {target ? "Compare outputs" : checkTools ? "Check tools" : "Run cases"}
             </button>
           </div>
           {rows.map((r, i) => (
