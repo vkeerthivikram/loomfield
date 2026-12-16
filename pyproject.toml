@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "loomfield"
+version = "0.2.0"
+description = "Local studio and portable SDK for native agent frameworks"
+requires-python = ">=3.11,<3.15"
+dependencies = ["uv>=0.10,<1", "keyring>=25,<26", "boto3>=1.35,<2", "pydantic-monty==1.7.0"]
+
+[project.scripts]
+loomfield = "loomfield.cli:main"
+[project.gui-scripts]
+loomfield-desktop = "loomfield.cli:desktop"
+
+[project.entry-points."loomfield.adapters"]
+
+[tool.setuptools.packages.find]
+include = ["loomfield*"]
+
+[tool.setuptools.package-data]
+loomfield = ["static/*", "static/assets/*", "bundle/*", "bundle/locks/*/*", "bundle/node/*.ts", "bundle/node/*.json", "bundle/go/*", "bundle/sequences/*.py"]
+
+[tool.ruff]
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["isolated_tool: requires a working isolated Python worker"]

@@ -1,0 +1,13 @@
+[project]
+name = "loomfield-native-project"
+version = "0.1.0"
+requires-python = ">=3.11,<3.14"
+dependencies = ["keyring==25.7.0", "boto3==1.43.46", "pydantic-monty==1.7.0"]
+
+[project.optional-dependencies]
+langchain = ["langchain==1.5.2", "langchain-openai==1.8.5", "langchain-anthropic==1.2.0", "langchain-aws==1.7.0"]
+langgraph = ["langgraph==1.2.24", "langchain==1.5.2", "langchain-openai==1.8.5", "langchain-anthropic==1.2.0", "langchain-aws==1.7.0"]
+crewai = ["crewai[anthropic,bedrock]==1.15.45"]
+
+[tool.uv]
+package = false
