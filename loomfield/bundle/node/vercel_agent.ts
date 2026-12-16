@@ -22,5 +22,8 @@ export const agent: Agent = async (project, step, input, call) => {
     tools,
     stopWhen: stepCountIs(12),
   });
+  const usage = result.totalUsage;
+  if (usage.inputTokens !== undefined && usage.outputTokens !== undefined)
+    console.error("LOOMFIELD_EVENT "+JSON.stringify({event:"usage", step:step.id, input_tokens:usage.inputTokens, output_tokens:usage.outputTokens}));
   return result.text;
 };

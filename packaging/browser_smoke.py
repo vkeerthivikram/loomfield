@@ -161,6 +161,45 @@ def check(browser, url, workspace, evidence):
         )
         page.get_by_role("button", name="Source", exact=True).click()
         expect(page.locator("pre").first).to_contain_text(source)
+    # Exercise the same account-free project through the new Studio controls.
+    selector.select_option("langchain")
+    page.get_by_role("button", name="Map", exact=True).click()
+    tiles = page.locator(".tile")
+    tiles.first.drag_to(tiles.last)
+    expect(tiles.first).to_contain_text("Summarize")
+    tiles.first.press("Alt+ArrowDown")
+    expect(tiles.first).to_contain_text("Read expenses")
+    page.get_by_role("button", name="Lab", exact=True).click()
+    expect(page.get_by_text("Workflow compatible", exact=False)).to_be_visible()
+    for width in (390, 1440):
+        page.set_viewport_size({"width": width, "height": 900})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.screenshot(path=str(evidence / f"lab-{width}.png"), full_page=True)
+    page.get_by_label("Project memory", exact=True).fill(
+        "Only include submitted receipts."
+    )
+    page.get_by_role("button", name="Save notes").click()
+    expect(page.get_by_role("button", name="Save notes")).to_be_disabled()
+    page.get_by_label("Save step inputs", exact=False).check()
+    page.get_by_label("Summarize · summarize").check()
+    page.get_by_role("button", name="▷ Run").click()
+    resume = page.get_by_role("button", name="Approve and resume")
+    expect(resume).to_be_visible(timeout=90000)
+    resume.click()
+    expect(page.locator("pre").first).to_contain_text(
+        "USD · Travel: 30.00", timeout=90000
+    )
+    page.get_by_role("button", name="Lab", exact=True).click()
+    expect(page.get_by_label("Project memory", exact=True)).to_have_value(
+        "Only include submitted receipts."
+    )
+    page.get_by_label("Compare with").select_option("langgraph")
+    page.get_by_role("button", name="Compare outputs").click()
+    expect(page.get_by_text("Passed · 1", exact=False)).to_be_visible(timeout=90000)
+    page.get_by_role("button", name="Create migrated copy").click()
+    expect(
+        page.get_by_role("heading", name="Expense review · langgraph")
+    ).to_be_visible()
     assert not errors, errors
     print(
         "Browser acceptance passed: packaged studio, mobile, native runs, generated tool proposal, fixture check, SDK changes, export and reimport."

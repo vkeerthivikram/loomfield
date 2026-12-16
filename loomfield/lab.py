@@ -1,0 +1,219 @@
+"""Shared diagnostics, non-destructive migration and evaluation."""
+
+import copy
+import difflib
+import json
+import re
+import shutil
+import subprocess
+import time
+from importlib.metadata import entry_points
+
+from .bundle.connections import secret
+from .bundle.toolkit import effect
+from .spec import fresh, identifier, required_tools, step_tree, validate
+from .targets import uv_binary
+
+STARTERS = {
+    "research": (
+        "Research brief",
+        "Synthesize only the supplied sources. Cite each claim by source and flag missing evidence.",
+        {"topic": "Electric transit", "sources": ["City report: ridership grew 5%."]},
+    ),
+    "document": (
+        "Document extraction",
+        "Extract parties, dates, amounts and open questions as JSON. Use null for missing fields.",
+        {"text": "Acme owes INR 700 by 2 January."},
+    ),
+    "support": (
+        "Support triage",
+        "Classify urgency, draft a reply and indicate whether a human must review. Never send a reply.",
+        {"ticket": "My order arrived damaged."},
+    ),
+    "automation": (
+        "Task planner",
+        "Turn the request into a dependency-ordered checklist with owners and approval gates.",
+        {"request": "Organize a team workshop."},
+    ),
+}
+
+
+def templates():
+    result = {}
+    for key, (name, prompt, sample) in STARTERS.items():
+        data = fresh(name, instructions=prompt)
+        data["sample"] = sample
+        result[key] = data
+    from .spec import expenses
+
+    result["expenses"] = expenses()
+    for entry in entry_points(group="loomfield.templates"):
+        key = identifier(entry.name)
+        if key in result:
+            raise ValueError("Duplicate template: " + key)
+        result[key] = validate(entry.load()())
+    return result
+
+
+def readiness(p, ollama=False):
+    adapter = p.check()
+    errors = []
+    versions = {}
+
+    def runtime(command, minimum):
+        path = shutil.which(command)
+        label = command + " " + ".".join(map(str, minimum)) + "+"
+        if path:
+            try:
+                # npm.cmd is a command script on Windows.
+                raw = subprocess.check_output(
+                    [path, "version" if command == "go" else "--version"],
+                    timeout=5,
+                    text=True,
+                    stderr=subprocess.STDOUT,
+                ).strip()
+                versions[command] = raw[:120]
+                if tuple(map(int, re.findall(r"\d+", raw)[: len(minimum)])) >= minimum:
+                    return
+            except (OSError, subprocess.SubprocessError):
+                pass
+        errors.append("Install " + label + " and restart Studio.")
+
+    if adapter.target.entry == "native.ts":
+        runtime("node", (22, 18))
+        runtime("npm", (1,))
+    elif adapter.target.entry == "native.go":
+        runtime("go", (1, 26, 10))
+    elif adapter.target.entry == "native.py":
+        try:
+            versions["uv"] = str(uv_binary())
+        except (ImportError, OSError, FileNotFoundError, RuntimeError):
+            errors.append("Install Loomfield with its uv dependency.")
+    steps = list(step_tree(p.data["steps"]))
+    if any(s["kind"] == "agent" for s in steps):
+        model = p.data["model"]
+        if not model.get("model", "").strip():
+            errors.append("Choose a runtime model ID in Connections.")
+        key = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}.get(
+            model["provider"]
+        )
+        if ollama:
+            if model["provider"] != "openai":
+                errors.append(
+                    "Choose OpenAI compatibility in Connections to use Ollama."
+                )
+        elif key and not secret(key):
+            errors.append(
+                "Connect " + key + " in Connections or configure a local model."
+            )
+    for s in steps:
+        if s["kind"] == "assistant" and not shutil.which(s["provider"]):
+            errors.append("Install and sign in to " + s["provider"] + " for " + s["id"])
+    for name in required_tools(p.data):
+        t = p.data["tools"][name]
+        key = (
+            "LOOMFIELD_FILE_" + t["binding"].upper()
+            if t["kind"] == "file"
+            else t.get("secret", "").upper()
+        )
+        if key and not secret(key):
+            errors.append("Set " + key + " for " + name)
+    return dict(backend=adapter.name, versions=versions, errors=sorted(set(errors)))
+
+
+def candidate(p, target):
+    q = copy.deepcopy(p)
+    q.data.update(backend=identifier(target), automatic_backend=False)
+    q.check()
+    return q
+
+
+def preview(p, target, ollama=False):
+    try:
+        q = candidate(p, target)
+    except ValueError as e:
+        return dict(error=str(e), diff="")
+
+    def source(project):
+        a = project.check()
+        return (
+            project.overrides.get(a.target.entry, a.render(project.data).encode())
+            .decode()
+            .splitlines(True)
+        )
+
+    return dict(
+        error="",
+        diff="".join(
+            difflib.unified_diff(source(p), source(q), p.data["backend"], target)
+        ),
+        **readiness(q, ollama),
+    )
+
+
+def permissions(p):
+    actions = {a for t in p.data["tools"].values() if (a := effect(t))}
+    if p.overrides:
+        actions.add("Execute hand-edited native code on this computer")
+    return sorted(actions)
+
+
+def evaluate(p, cases, target=None, allowed=(), *, ollama=False, notes=None):
+    if not isinstance(cases, list) or not 1 <= len(cases) <= 100:
+        raise ValueError("Provide 1–100 test cases.")
+    other = candidate(p, target) if target else None
+    if not set(permissions(p)) <= set(allowed):
+        raise ValueError("Review required operations before evaluating.")
+    for case in cases:
+        if (
+            not isinstance(case, dict)
+            or "input" not in case
+            or ("expected" not in case and not other)
+        ):
+            raise ValueError(
+                "Each case needs input and an expected output unless comparing targets."
+            )
+    rows = []
+    for i, case in enumerate(cases):
+        start = time.monotonic()
+        row = {"case": case.get("name", i + 1), "passed": False}
+        try:
+            value = (
+                augment(case["input"], notes) if notes is not None else case["input"]
+            )
+            actual = p.run(value, allowed, ollama=ollama)
+            row["actual"] = actual
+            if other:
+                row["candidate"] = other.run(value, allowed, ollama=ollama)
+
+            def same(a, b):
+                return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
+
+            row["passed"] = same(actual, case.get("expected", actual)) and same(
+                actual, row.get("candidate", actual)
+            )
+            if "expected" in case:
+                row["expected"] = case["expected"]
+        except (ValueError, OSError) as exc:
+            row["error"] = str(exc)
+        row["seconds"] = round(time.monotonic() - start, 3)
+        rows.append(row)
+    return rows
+
+
+def augment(value, notes):
+    """Select short, relevant paragraphs from explicitly enabled project notes."""
+    terms = set(re.findall(r"\w+", json.dumps(value, ensure_ascii=False).casefold()))
+
+    def score(paragraph):
+        return len(terms.intersection(re.findall(r"\w+", paragraph.casefold())))
+
+    paragraphs = [x.strip() for x in notes.split("\n\n") if x.strip()]
+    if not paragraphs:
+        raise ValueError("Add project notes before enabling knowledge.")
+    return {
+        "input": value,
+        "knowledge": [
+            x[:2000] for x in sorted(paragraphs, key=score, reverse=True)[:4]
+        ],
+    }

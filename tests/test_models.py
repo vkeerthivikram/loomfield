@@ -96,3 +96,15 @@ def test_native_agent_calls_tool(tmp_path, endpoint, target):
         for req in endpoint
         for m in req["messages"]
     )
+
+
+def test_usage_and_private_trace(tmp_path, endpoint):
+    from loomfield.runner import execute
+
+    p = Project.create(tmp_path / "source", instructions="Summarize")
+    reply = execute(p.export(tmp_path / "out"), "langchain", {"text": "private sample"})
+    assert any(
+        e["event"] == "usage" and e["input_tokens"] == 10 and e["output_tokens"] == 4
+        for e in reply["events"]
+    )
+    assert "private sample" not in json.dumps(reply["events"])

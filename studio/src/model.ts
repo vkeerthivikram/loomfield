@@ -1,5 +1,10 @@
 export type Json =
-  null | boolean | number | string | Json[] | { [k: string]: Json };
+  | null
+  | boolean
+  | number
+  | string
+  | Json[]
+  | { [k: string]: Json };
 export type Connection = {
   provider: string;
   model: string;
@@ -57,6 +62,11 @@ export type Run = {
   id: string;
   status: string;
   started: number;
+  finished?: number;
+  backend?: string;
+  revision?: string;
+  paused?: string[];
+  usage?: { input_tokens: number; output_tokens: number };
   result?: Json;
   error?: string;
   events?: { event: string; step?: string; name?: string }[];

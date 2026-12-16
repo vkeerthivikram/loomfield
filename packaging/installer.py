@@ -76,7 +76,7 @@ def build(output, scratch):
             ["dpkg", "--print-architecture"], text=True
         ).strip()
         (control / "control").write_text(
-            f"Package: loomfield-studio\nVersion: {VERSION}\nSection: utils\nPriority: optional\nArchitecture: {arch}\nMaintainer: Loomfield contributors\nDescription: Local agent project studio and native framework exporter\n"
+            f"Package: loomfield-studio\nVersion: {VERSION.replace('a', '~alpha')}\nSection: utils\nPriority: optional\nArchitecture: {arch}\nMaintainer: Loomfield contributors\nDescription: Local agent project studio and native framework exporter\n"
         )
         entries = stage / "usr/share/applications"
         entries.mkdir(parents=True, exist_ok=True)

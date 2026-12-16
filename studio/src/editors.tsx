@@ -87,6 +87,7 @@ export function Workflow({
   onChange: (v: Step[]) => void;
 }) {
   const [active, setActive] = useState("");
+  const drag = React.useRef<number | null>(null);
   const [adding, add] = useState(false);
   function put(i: number, s: Step) {
     onChange(steps.map((v, j) => (j === i ? s : v)));
@@ -106,6 +107,27 @@ export function Workflow({
             </div>
           )}
           <button
+            draggable
+            onDragStart={(e) => {
+              drag.current = i;
+              e.dataTransfer.setData("text/plain", s.id);
+            }}
+            onDragEnd={() => {
+              drag.current = null;
+            }}
+            onDragOver={(e) => {
+              if (drag.current !== null) e.preventDefault();
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              const from = drag.current;
+              if (from === null) return;
+              const next = [...steps];
+              const [item] = next.splice(from, 1);
+              next.splice(i, 0, item);
+              drag.current = null;
+              onChange(next);
+            }}
             className={"node " + (active === s.id ? "active" : "")}
             onClick={() => setActive(active === s.id ? "" : s.id)}
           >

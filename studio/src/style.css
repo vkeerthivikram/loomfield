@@ -485,3 +485,140 @@ dialog::backdrop {
     gap: 0.4rem;
   }
 }
+
+.lab > .columns {
+  margin-top: 1rem;
+}
+.lab .panel,
+.columns > * {
+  min-width: 0;
+}
+.pills,
+.tick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+.tick {
+  flex-wrap: nowrap;
+  font-weight: 400;
+  line-height: 1.45;
+}
+.tick input {
+  margin: 0;
+  accent-color: var(--pine);
+}
+.lab small,
+.trace small {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.lab .cases {
+  min-height: 12rem;
+  font: 0.84rem/1.5 monospace;
+}
+.trace details,
+.sourceStep {
+  border-left: 3px solid var(--line);
+  padding: 0.7rem;
+  margin: 0.5rem 0;
+  background: var(--paper);
+}
+.trace .complete {
+  border-color: var(--pine);
+}
+.trace .current {
+  border-color: #b26010;
+  background: #fcf3dc;
+}
+.tabs {
+  flex-wrap: wrap;
+}
+.node[draggable="true"] {
+  cursor: grab;
+}
+.lab summary,
+.sourceStep summary,
+.trace summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.lab .stack {
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+}
+.map {
+  overflow: auto;
+  max-height: 65vh;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: radial-gradient(#d6ddd4 0.9px, transparent 0.9px) 0 0/16px 16px
+    #f4f7f0;
+}
+.sheet {
+  width: max-content;
+  min-width: 100%;
+  text-align: center;
+  padding: 1.5rem;
+  font-family: var(--ui);
+  font-size: 0.9rem;
+  color: var(--pine);
+}
+.tile {
+  flex-direction: column;
+  display: flex;
+  margin: auto;
+  min-width: 12rem;
+  max-width: 18rem;
+  overflow-wrap: anywhere;
+  padding: 0.85rem;
+  box-shadow: 0 2px 3px #18251b12;
+}
+.tile[aria-pressed="true"] {
+  outline: 2px solid var(--pine);
+  outline-offset: 2px;
+}
+.tile small {
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+.tile.step_finished {
+  background: #d7eddb;
+}
+.tile.step_started,
+.tile.paused,
+.tile.resumed {
+  background: #ffedc9;
+  border-color: #ac7120;
+}
+.fork {
+  display: flex;
+  gap: 1rem;
+  padding: 0.6rem;
+  border-block: 1px solid #87a28b;
+  margin: 1rem auto;
+  justify-content: center;
+  width: max-content;
+}
+.branch {
+  padding: 0.6rem;
+  border: 1px dashed var(--line);
+  border-radius: 0.5rem;
+}
+.link {
+  line-height: 2rem;
+}
+.lab input[type="file"] {
+  max-width: 100%;
+}
+.lab .panel {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 540px) {
+  .tabs button {
+    padding: 0.65rem 0.56rem;
+  }
+}

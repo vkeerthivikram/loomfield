@@ -89,7 +89,7 @@ def mac(target, arch, wheel, output, work, version):
                     CFBundleExecutable="Loomfield",
                     CFBundlePackageType="APPL",
                     CFBundleVersion=version,
-                    CFBundleShortVersionString=version,
+                    CFBundleShortVersionString=version.split("a")[0],
                     LSMinimumSystemVersion="12.0",
                 )
             )

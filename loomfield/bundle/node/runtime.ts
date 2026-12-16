@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { invoke } from "./toolkit.ts";
 import type { Agent, Json, Project, Sequence, Step } from "./types.ts";
@@ -41,7 +43,14 @@ export async function runProject(
     return invoke(project.tools[name], value, permissions);
   };
   const evaluate = async (step: Step, value: Json): Promise<Json> => {
-    trace("step_started", { step: step.id, kind: step.kind });
+    const inspect = process.env.LOOMFIELD_INSPECT === "1";
+    trace("step_started", { step: step.id, kind: step.kind, ...(inspect ? { input:value } : {}) });
+    const marker = ".pause-" + step.id;
+    if (existsSync(marker)) {
+      trace("paused",{step:step.id});
+      while (existsSync(marker)) await delay(100);
+      trace("resumed",{step:step.id});
+    }
     const next = (steps: Step[], data: Json) => sequence(steps, data, evaluate);
     let result: Json;
     switch (step.kind) {
@@ -80,7 +89,7 @@ export async function runProject(
       default:
         throw new Error("Unsupported workflow step.");
     }
-    trace("step_finished", { step: step.id });
+    trace("step_finished", { step: step.id, ...(inspect ? {output:result} : {}) });
     return result;
   };
   return sequence(project.steps, input, evaluate);

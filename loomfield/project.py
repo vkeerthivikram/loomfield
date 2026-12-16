@@ -188,6 +188,7 @@ class Project:
         legacy_dependencies = PYTHON.dependencies if "entry" not in m else ()
         generated = set(m["hashes"]) | set(legacy_dependencies)
         for name in sorted(generated | native_files(root)):
+            relpath(name)
             actual = (root / name).read_bytes()
             expected = m["hashes"].get(name)
             if expected is None and name in {"pyproject.toml", "uv.lock"}:
@@ -402,9 +403,11 @@ class Project:
                 shutil.rmtree(stage)
         return destination
 
-    def run(self, value, allowed=()):
+    def run(self, value, allowed=(), *, ollama=False):
         from .runner import execute
 
         with tempfile.TemporaryDirectory() as tmp:
             dest = self.export(Path(tmp) / "project")
-            return execute(dest, self.data["backend"], value, allowed)["result"]
+            return execute(
+                dest, self.data["backend"], value, allowed, options={"ollama": ollama}
+            )["result"]

@@ -42,7 +42,19 @@ class Runtime:
 
     def step(self, s, value):
         kind = s["kind"]
-        trace("step_started", step=s["id"], kind=kind)
+        inspect = os.getenv("LOOMFIELD_INSPECT") == "1"
+        trace(
+            "step_started",
+            step=s["id"],
+            kind=kind,
+            **({"input": value} if inspect else {}),
+        )
+        marker = self.root / (".pause-" + s["id"])
+        if marker.exists():
+            trace("paused", step=s["id"])
+            while marker.exists():
+                time.sleep(0.1)
+            trace("resumed", step=s["id"])
         if kind == "tool":
             result = self.tool(s["tool"], value)
         elif kind == "agent":
@@ -78,7 +90,7 @@ class Runtime:
                 result = [job.result() for job in jobs]
         else:
             raise ValueError("Unknown step type")
-        trace("step_finished", step=s["id"])
+        trace("step_finished", step=s["id"], **({"output": result} if inspect else {}))
         return result
 
     def invoke(self, value):
@@ -161,15 +173,24 @@ def lc_agent(runtime, step, value):
         tools=[wrap(n) for n in step.get("tools", [])],
         system_prompt=step.get("instructions", runtime.project["instructions"]),
     )
-    msg = agent.invoke(
+    reply = agent.invoke(
         {
             "messages": [
                 {"role": "user", "content": json.dumps(value, ensure_ascii=False)}
             ]
         },
         {"recursion_limit": 32},
-    )["messages"][-1]
-    return msg.text
+    )
+    for msg in reply["messages"]:
+        usage = getattr(msg, "usage_metadata", None)
+        if usage:
+            trace(
+                "usage",
+                step=step["id"],
+                input_tokens=usage["input_tokens"],
+                output_tokens=usage["output_tokens"],
+            )
+    return reply["messages"][-1].text
 
 
 def crew_agent(runtime, step, value):
@@ -203,4 +224,13 @@ def crew_agent(runtime, step, value):
         expected_output="The requested result.",
         agent=agent,
     )
-    return Crew(agents=[agent], tasks=[task], verbose=False).kickoff().raw
+    result = Crew(agents=[agent], tasks=[task], verbose=False).kickoff()
+    usage = getattr(result, "token_usage", None)
+    if usage:
+        trace(
+            "usage",
+            step=step["id"],
+            input_tokens=usage.prompt_tokens,
+            output_tokens=usage.completion_tokens,
+        )
+    return result.raw

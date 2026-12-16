@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "loomfield-example"
+version = "0.1.0"
+dependencies = ["loomfield>=0.2"]
+
+[project.entry-points."loomfield.adapters"]
+example_sequence = "loomfield_example:adapter"
+
+[project.entry-points."loomfield.templates"]
+example_ledger = "loomfield_example:template"
+
+[tool.setuptools]
+py-modules = ["loomfield_example"]

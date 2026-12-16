@@ -24,12 +24,14 @@ def stop_tree(proc):
             pass
 
 
-def execute(dest, backend, value, allowed=(), cancel=None, event=None):
+def execute(dest, backend, value, allowed=(), cancel=None, event=None, *, options=None):
     target = adapters()[backend].target
     lock_hash = digest(
         b"".join((dest / name).read_bytes() for name in target.dependencies)
     )[:16]
     launch = target.launch(dest, backend, lock_hash)
+    if event:
+        event({"event": "Preparing locked dependencies", "name": backend})
     if launch.prepare:
         _process(
             dest,
@@ -41,6 +43,28 @@ def execute(dest, backend, value, allowed=(), cancel=None, event=None):
             expect_result=False,
         )
     env = {**os.environ, **launch.environment}
+    env.pop("LOOMFIELD_INSPECT", None)
+    if options:
+        if options.get("inspect"):
+            env["LOOMFIELD_INSPECT"] = "1"
+        for step in options.get("breakpoints", []):
+            from .spec import identifier
+
+            (dest / (".pause-" + identifier(step))).touch()
+        if options.get("ollama"):
+            if (
+                json.loads((dest / "project.json").read_text(encoding="utf8"))["model"][
+                    "provider"
+                ]
+                != "openai"
+            ):
+                raise ValueError(
+                    "Ollama requires an OpenAI-compatible model configuration."
+                )
+            env.update(
+                OPENAI_API_KEY="local",
+                OPENAI_BASE_URL="http://127.0.0.1:11434/v1",
+            )
     argv = [*launch.command, "--input", "-"]
     for action in allowed:
         argv += ["--allow", action]
@@ -127,16 +151,15 @@ def _process(dest, argv, env, data, cancel, event, *, expect_result=True):
             time.sleep(0.1)
         reader.join()
         if proc.returncode or (expect_result and not result):
-            raise ValueError(
-                next(
-                    (
-                        e
-                        for e in reversed(errors)
-                        if e.strip() and not e.startswith("Node.js v")
-                    ),
-                    "Native run produced no result",
+            lines = [e for e in errors if e.strip() and not e.startswith("Node.js v")]
+            if any("offline" in e.lower() for e in lines):
+                raise ValueError(
+                    "Dependencies unavailable offline. Connect to the internet and retry Run to populate the cache. "
+                    + " ".join(lines[:3])
                 )
-            )
+            if lines:
+                raise ValueError("\n".join(lines[-8:])[-2500:])
+            raise ValueError("Native run produced no result")
         return {"result": result[-1] if result else None, "events": events}
     finally:
         if proc.poll() is None:

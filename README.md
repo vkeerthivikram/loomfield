@@ -1,5 +1,7 @@
 # Loomfield Studio
 
+**1.0 alpha** · [Studio walkthrough, evaluation examples, MCP and deployment commands](docs/alpha.md)
+
 Loomfield is a local meta-framework for building and exporting agents. The desktop studio and Python SDK edit the same project folder. Choose a framework and implementation language when you start a project, or change the target of a compatible project later.
 
 ## Open the studio
@@ -21,7 +23,7 @@ The desktop launcher and CLI open a private loopback URL in your browser. Its ac
 2. Open **Test**, select a CSV with `category,amount,currency` columns, and run again. Inspect the trace to see the steps and tool calls.
 3. To build your own, open **Connections** and choose the project author and runtime model. Click **New project**, describe the job, and optionally supply an exact system prompt. Review the proposed tools and steps before applying the draft. **Describe a change** revises an existing project.
 4. Click a step to edit its instructions, move it, or change its tools. **Add step** supports agents, delegated coding assistants, tools, conditions, bounded loops, and parallel paths. Parallel results preserve path order. A loop reports an error if its condition is still true at its limit.
-5. **Export** downloads a native project ZIP. Unzip it and follow its README to run it elsewhere. Zip the contents at the archive root and use **Import project** to reopen an edited export. You can also point the SDK directly at the unzipped folder.
+5. **Export** downloads a native project ZIP. Unzip it and follow its README to run it elsewhere. Zip the contents at the archive root or inside one enclosing folder and use **Import project** to reopen an edited export. You can also point the SDK directly at the unzipped folder.
 
 ## Frameworks and languages
 

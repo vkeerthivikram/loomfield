@@ -70,12 +70,30 @@ func field(value any, key string) any {
 
 func (r runtime) sequence(ctx context.Context, steps []step, value any) (any, error) {
 	for _, step := range steps {
-		trace("step_started", map[string]any{"step": step.ID, "kind": step.Kind})
+		start := map[string]any{"step": step.ID, "kind": step.Kind}
+		finish := map[string]any{"step": step.ID}
+		inspect := os.Getenv("LOOMFIELD_INSPECT") == "1"
+		if inspect {
+			start["input"] = value
+		}
+		trace("step_started", start)
+		marker := ".pause-" + step.ID
+		if _, err := os.Stat(marker); err == nil {
+			trace("paused", map[string]any{"step": step.ID})
+			for err == nil {
+				time.Sleep(100 * time.Millisecond)
+				_, err = os.Stat(marker)
+			}
+			trace("resumed", map[string]any{"step": step.ID})
+		}
 		result, err := r.evaluate(ctx, step, value)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", step.ID, err)
 		}
-		trace("step_finished", map[string]any{"step": step.ID})
+		if inspect {
+			finish["output"] = result
+		}
+		trace("step_finished", finish)
 		value = result
 	}
 	return value, nil

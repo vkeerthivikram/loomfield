@@ -15,9 +15,16 @@ class Jobs:
     def __init__(self, root):
         self.root = root
         self.active = {}
+        self.locations = {}
         self.lock = threading.Lock()
 
-    def start(self, project, value, allow):
+    def start(self, project, value, allow, options=None):
+        from .spec import step_tree
+
+        options = options or {}
+        ids = {s["id"] for s in step_tree(project.data["steps"])}
+        if not set(options.get("breakpoints", [])) <= ids:
+            raise ValueError("Unknown breakpoint")
         key = uuid.uuid4().hex
         flag = threading.Event()
         folder = self.root / project.path.name
@@ -27,6 +34,10 @@ class Jobs:
             "status": "running",
             "started": time.time(),
             "events": [],
+            "revision": project.revision,
+            "backend": project.data["backend"],
+            "paused": [],
+            "usage": {},
         }
         with self.lock:
             self.active[key] = (record, flag)
@@ -40,14 +51,30 @@ class Jobs:
                 self.active.pop(key, None)
             raise
 
+        with self.lock:
+            self.locations[key] = dest
+
         def task():
             def event(data):
                 with self.lock:
+                    if data.get("event") == "paused":
+                        record["paused"].append(data["step"])
+                    if data.get("event") == "usage":
+                        for metric in ("input_tokens", "output_tokens"):
+                            record["usage"][metric] = record["usage"].get(
+                                metric, 0
+                            ) + int(data[metric])
                     record["events"].append(data)
 
             try:
                 reply = execute(
-                    dest, project.data["backend"], value, allow, flag, event
+                    dest,
+                    project.data["backend"],
+                    value,
+                    allow,
+                    flag,
+                    event,
+                    options=options,
                 )
                 update = {"status": "done", "result": reply["result"]}
             except Exception as exc:
@@ -58,12 +85,26 @@ class Jobs:
             finally:
                 tmp.cleanup()
             with self.lock:
-                record.update(**update, finished=time.time())
+                self.locations.pop(key, None)
+                record.update(**update, finished=time.time(), paused=[])
                 atomic(folder / (key + ".json"), encode(record).encode())
                 self.active.pop(key, None)
 
         threading.Thread(target=task, daemon=True).start()
         return key
+
+    def resume(self, project, key, step):
+        from .spec import identifier
+
+        with self.lock:
+            if key not in self.active:
+                raise ValueError("Run is no longer active")
+            r = self.active[key][0]
+            if r["project"] != project or step not in r["paused"]:
+                raise ValueError("This step is not paused")
+            (self.locations[key] / (".pause-" + identifier(step))).unlink()
+            r["paused"].remove(step)
+        return {"ok": True}
 
     def get(self, project, key):
         if len(key) != 32 or not all(c in "0123456789abcdef" for c in key):

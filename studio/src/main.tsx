@@ -13,6 +13,7 @@ import {
   Tool,
 } from "./model";
 import { Workflow, ConnectionEditor } from "./editors";
+import { tree, Canvas, Lab, Trace, defaults } from "./lab";
 import "./style.css";
 
 type Draft = {
@@ -122,6 +123,7 @@ function App() {
     [method, setMethod] = useState("GET"),
     [toolSecret, setToolSecret] = useState(""),
     [toolDesc, setToolDescription] = useState("");
+  const [options, changeOptions] = useState(defaults);
   const fileRef = useRef<HTMLInputElement>(null);
   function receive(p: Stored) {
     setSaved(p);
@@ -149,6 +151,7 @@ function App() {
     setDraft(null);
     setChange("");
     setRun(null);
+    changeOptions(defaults);
     setTab("Design");
     setHistory([]);
     setMessage("");
@@ -184,6 +187,13 @@ function App() {
   }
   function update(p: Partial<Spec>) {
     if (doc) setDoc({ ...doc, ...p });
+    if (p.steps) {
+      const ids = new Set(tree(p.steps).map((s) => s.id));
+      changeOptions((old) => ({
+        ...old,
+        breakpoints: old.breakpoints.filter((id) => ids.has(id)),
+      }));
+    }
     setDraft(null);
   }
   async function selectProject(id: string) {
@@ -260,6 +270,7 @@ function App() {
     const response = await api<{ run: string }>("run", {
       ...context(p),
       allow: permitted,
+      options,
       value: parseValue(input),
     });
     setRun({
@@ -273,6 +284,11 @@ function App() {
   }
   async function launch() {
     const p = await save();
+    const check = await api<{ errors: string[] }>("readiness", {
+      ...context(p),
+      ollama: options.ollama,
+    });
+    if (check.errors.length) throw Error(check.errors.join(" "));
     const effects = await api<string[]>("effects", context(p));
     setAllowed(effects);
     if (effects.length) {
@@ -423,6 +439,11 @@ function App() {
                   >
                     ↑ Export
                   </button>
+                  {run?.paused?.length && tab !== "Test" ? (
+                    <button className="primary" onClick={() => setTab("Test")}>
+                      Review paused run
+                    </button>
+                  ) : null}
                   <button
                     className="primary"
                     onClick={() => perform(launch)}
@@ -433,7 +454,7 @@ function App() {
                 </div>
               </div>
               <nav className="tabs" aria-label="Editor">
-                {["Design", "Test", "Source"].map((n) => (
+                {["Design", "Map", "Test", "Source", "Lab"].map((n) => (
                   <button
                     key={n}
                     aria-current={tab === n}
@@ -448,6 +469,34 @@ function App() {
                 <div className="status" role="status">
                   Working…
                 </div>
+              )}
+              {tab === "Map" && (
+                <Canvas
+                  steps={doc.steps}
+                  run={run}
+                  onChange={
+                    saved.custom_backend
+                      ? undefined
+                      : (steps) => update({ steps })
+                  }
+                />
+              )}
+              {tab === "Lab" && (
+                <Lab
+                  key={saved.revision}
+                  p={saved}
+                  targets={frameworks}
+                  input={input}
+                  run={run}
+                  options={options}
+                  change={changeOptions}
+                  busy={busy}
+                  perform={perform}
+                  open={async (id) => {
+                    await refresh();
+                    await open(id);
+                  }}
+                />
               )}
               {tab === "Design" && (
                 <>
@@ -494,6 +543,10 @@ function App() {
                     </section>
                     <section className="panel">
                       <h2>Workflow</h2>
+                      <p className="muted">
+                        Drag to reorder or select a step to edit. Open Lab for
+                        templates, breakpoints and comparisons.
+                      </p>
                       {saved.custom.length > 0 ? (
                         <div className="notice">
                           Custom native code · {saved.custom.join(", ")}. Open
@@ -626,6 +679,25 @@ function App() {
                         )}
                         {run.error && <p className="error">{run.error}</p>}
                         {run.status === "done" && <pre>{show(run.result)}</pre>}
+                        <Trace
+                          steps={doc.steps}
+                          run={run}
+                          resume={(step) =>
+                            perform(async () => {
+                              await api("resume", {
+                                id: saved.id,
+                                run: run.id,
+                                step,
+                              });
+                              setRun(
+                                await api<Run>("status", {
+                                  id: saved.id,
+                                  run: run.id,
+                                }),
+                              );
+                            })
+                          }
+                        />
                         {!!run.events?.length && (
                           <details>
                             <summary>Run trace ({run.events.length})</summary>
@@ -682,7 +754,10 @@ function App() {
                       </select>
                     </label>
                   )}
-                  <pre>{source}</pre>
+                  <div className="columns">
+                    <pre>{source}</pre>
+                    <Canvas steps={doc.steps} run={run} />
+                  </div>
                   <details>
                     <summary>Project definition</summary>
                     <pre>{JSON.stringify(doc, null, 2)}</pre>
@@ -779,7 +854,8 @@ function App() {
             {draft.project?.steps.map((s) => s.label || s.id).join(" → ")}
           </p>
           <details>
-            <summary>View proposed configuration</summary>
+            <summary>Compare current and proposed configuration</summary>
+            <pre>{JSON.stringify(doc, null, 2)}</pre>
             <pre>{JSON.stringify(draft.project, null, 2)}</pre>
           </details>
           <div className="row end">

@@ -42,12 +42,22 @@ def openai_agent(runtime, step, value):
             for name in step.get("tools", [])
         ],
     )
-    return Runner.run_sync(
+    result = Runner.run_sync(
         agent,
         json.dumps(value, ensure_ascii=False),
         max_turns=12,
         run_config=RunConfig(tracing_disabled=True),
-    ).final_output
+    )
+    usage = result.context_wrapper.usage
+    from engine import trace
+
+    trace(
+        "usage",
+        step=step["id"],
+        input_tokens=usage.input_tokens,
+        output_tokens=usage.output_tokens,
+    )
+    return result.final_output
 
 
 def pydantic_agent(runtime, step, value):
@@ -64,10 +74,20 @@ def pydantic_agent(runtime, step, value):
     )
     for name in step.get("tools", []):
         agent.tool_plain(tool_function(runtime, name))
-    return agent.run_sync(
+    result = agent.run_sync(
         json.dumps(value, ensure_ascii=False),
         usage_limits=UsageLimits(request_limit=12),
-    ).output
+    )
+    usage = result.usage() if callable(result.usage) else result.usage
+    from engine import trace
+
+    trace(
+        "usage",
+        step=step["id"],
+        input_tokens=usage.input_tokens,
+        output_tokens=usage.output_tokens,
+    )
+    return result.output
 
 
 def google_adk_agent(runtime, step, value):

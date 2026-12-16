@@ -4,10 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "loomfield"
-version = "0.2.0"
+version = "1.0.0a1"
 description = "Local studio and portable SDK for native agent frameworks"
 requires-python = ">=3.11,<3.15"
 dependencies = ["uv>=0.10,<1", "keyring>=25,<26", "boto3>=1.35,<2", "pydantic-monty==1.7.0"]
+
+[project.optional-dependencies]
+mcp = ["mcp>=1.12,<2"]
 
 [project.scripts]
 loomfield = "loomfield.cli:main"

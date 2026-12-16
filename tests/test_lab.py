@@ -1,0 +1,197 @@
+import asyncio
+import io
+import json
+import threading
+import time
+import zipfile
+from contextlib import closing
+from http.client import HTTPConnection
+
+import pytest
+
+from loomfield import Project, lab, operations
+from loomfield.server import Studio, export_zip, import_zip
+
+
+@pytest.fixture
+def studio(tmp_path):
+    return Studio(tmp_path)
+
+
+def test_folder_zip(studio):
+    raw = export_zip(studio.fetch("expense_review"))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(raw)) as source, zipfile.ZipFile(buf, "w") as z:
+        for name in source.namelist():
+            z.writestr("edition/" + name, source.read(name))
+    assert (
+        import_zip(studio.root, buf.getvalue()).data
+        == studio.fetch("expense_review").data
+    )
+    with zipfile.ZipFile(buf, "a") as z:
+        z.writestr("other/project.json", "{}")
+    with pytest.raises(ValueError, match="one project"):
+        import_zip(studio.root, buf.getvalue())
+
+
+def test_report_and_notes(studio, monkeypatch):
+    monkeypatch.setattr(lab, "secret", lambda k: None)
+    assert not lab.readiness(studio.fetch("expense_review"))["errors"]
+    p = studio.dispatch("template", {"key": "document"})
+    assert studio.dispatch("readiness", p)["errors"]
+    assert not studio.dispatch("readiness", dict(p, ollama=True))["errors"]
+    notes = "Launch policy\n\nTravel rules"
+    studio.dispatch("context", dict(p, notes=notes))
+    assert studio.dispatch("context", p) == notes
+    assert lab.augment("travel", notes)["knowledge"][0] == "Travel rules"
+    assert notes not in str(studio.fetch(p["id"]).data)
+    monkeypatch.setattr(lab.shutil, "which", lambda c: "/dummy")
+    monkeypatch.setattr(lab.subprocess, "check_output", lambda *a, **kw: "v20.1.2")
+    assert (
+        "22.18"
+        in lab.preview(studio.fetch("expense_review"), "langchain_ts")["errors"][0]
+    )
+
+
+def test_restore_and_migrate(studio):
+    p = studio.dispatch("get", {"id": "expense_review"})
+    p["project"]["instructions"] = "Revised"
+    saved = studio.dispatch("save", p)
+    assert studio.dispatch("versions", saved)[0]["revision"] == p["revision"]
+    restored = studio.dispatch("restore", dict(saved, version=p["revision"]))
+    assert restored["project"]["instructions"] != "Revised"
+    target = dict(saved, target="langgraph_ts")
+    assert "runtime.ts" in studio.dispatch("preview", target)["diff"]
+    assert studio.dispatch("migrate", target)["project"]["backend"] == "langgraph_ts"
+    assert studio.fetch("expense_review").data == saved["project"]
+    with pytest.raises(ValueError, match="changed"):
+        studio.dispatch("migrate", dict(p, target="langgraph"))
+
+
+def wait(studio, ctx, predicate):
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        row = studio.dispatch("status", ctx)
+        if predicate(row):
+            return row
+        assert row["status"] == "running", row
+        time.sleep(0.1)
+    pytest.fail("Timeout")
+
+
+@pytest.mark.parametrize("backend", ["langchain", "langchain_ts", "google_adk_go"])
+def test_pause(studio, backend):
+    p = studio.dispatch("get", {"id": "expense_review"})
+    p["project"]["backend"] = backend
+    p = studio.dispatch("save", p)
+    p.update(
+        studio.dispatch(
+            "run",
+            dict(
+                p,
+                value=p["project"]["sample"],
+                options={"inspect": True, "breakpoints": ["summarize"]},
+            ),
+        )
+    )
+    try:
+        row = wait(studio, p, lambda r: r["paused"])
+        assert any("output" in e for e in row["events"])
+        with pytest.raises(ValueError):
+            studio.jobs.resume("wrong", p["run"], "summarize")
+        studio.dispatch("resume", dict(p, step="summarize"))
+        assert "30.00" in wait(studio, p, lambda r: r["status"] == "done")["result"]
+    finally:
+        studio.dispatch("cancel", p)
+
+
+def test_compare_and_regress(studio):
+    p = studio.fetch("expense_review")
+    case = {"input": p.data["sample"]}
+    assert lab.evaluate(p, [case], "langgraph")[0]["passed"]
+    assert not lab.evaluate(p, [dict(case, expected="wrong")])[0]["passed"]
+    with pytest.raises(ValueError):
+        lab.evaluate(p, [case])
+    p.data["tools"]["write"] = {"kind": "command", "argv": ["echo", "test"]}
+    with pytest.raises(ValueError, match="Review"):
+        lab.evaluate(p, [case], "langgraph")
+
+
+def test_webhook_and_schedule(monkeypatch):
+    token = "x" * 32
+    with operations.webhook(lambda value: value, 0, token) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            for auth, status in [("", 401), (token, 200)]:
+                with closing(HTTPConnection(*server.server_address, timeout=5)) as conn:
+                    conn.request(
+                        "POST",
+                        "/webhook",
+                        '{"value":1}',
+                        {"Authorization": "Bearer " + auth},
+                    )
+                    r = conn.getresponse()
+                    assert r.status == status
+                    if status == 200:
+                        assert json.loads(r.read()) == {"result": {"value": 1}}
+        finally:
+            server.shutdown()
+            thread.join()
+    delays = []
+    monkeypatch.setattr(time, "sleep", delays.append)
+    assert list(operations.schedule(str, 7, 5, 2)) == ["7", "7"]
+    assert delays == [5]
+
+
+def test_mcp(tmp_path):
+    pytest.importorskip("mcp")
+    import sys
+
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    p = Project.create(tmp_path / "mcp", example=True)
+
+    async def check():
+        config = StdioServerParameters(
+            command=sys.executable, args=["-m", "loomfield.cli", "mcp", str(p.path)]
+        )
+        async with stdio_client(config) as (reader, writer):
+            async with ClientSession(reader, writer) as client:
+                await client.initialize()
+                tools = await client.list_tools()
+                assert [tool.name for tool in tools.tools] == ["run_project"]
+                response = await client.call_tool(
+                    "run_project", {"value": p.data["sample"]}
+                )
+                assert not response.isError
+                assert (
+                    "USD · Travel: 30.00"
+                    in json.loads(response.content[0].text)["result"]
+                )
+
+    asyncio.run(check())
+    bridge = operations.mcp_bridge(
+        [sys.executable, "-m", "loomfield.cli", "mcp", str(p.path)], "run_project"
+    )
+    assert (
+        "USD · Travel: 30.00"
+        in json.loads(bridge({"value": p.data["sample"]})[0]["text"])["result"]
+    )
+
+
+@pytest.mark.parametrize(
+    "target,cmd",
+    [
+        ("langchain", "run.py"),
+        ("langchain_ts", "run.ts"),
+        ("google_adk_go", "/usr/local/bin/workflow"),
+    ],
+)
+def test_docker_context(tmp_path, target, cmd):
+    p = Project.create(tmp_path / "p", example=True, backend=target)
+    root = operations.docker_export(p, tmp_path / "dest")
+    recipe = (root / "Dockerfile").read_text()
+    assert cmd in recipe and "USER 65532" in recipe
+    assert Project.open(root).data == p.data

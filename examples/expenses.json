@@ -1,0 +1,9 @@
+[
+  {
+    "name": "Keep currencies separate",
+    "input": {
+      "csv": "category,amount,currency\nMeals,3.50,USD\nMeals,250.00,INR\nMeals,1.50,USD"
+    },
+    "expected": "INR · Meals: 250.00\nUSD · Meals: 5.00"
+  }
+]
