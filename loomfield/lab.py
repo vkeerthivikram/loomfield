@@ -9,11 +9,12 @@ import subprocess
 import tempfile
 import time
 from contextlib import ExitStack
+from decimal import Context, localcontext
 from importlib.metadata import entry_points
 from pathlib import Path
 
 from .bundle.connections import secret
-from .bundle.toolkit import effect
+from .bundle.toolkit import effect, invoke
 from .spec import fresh, identifier, required_tools, step_tree, validate
 from .targets import uv_binary
 
@@ -121,7 +122,12 @@ def readiness(p, ollama=False):
         )
         if key and not secret(key):
             errors.append("Set " + key + " for " + name)
-    return dict(backend=adapter.name, versions=versions, errors=sorted(set(errors)))
+    return dict(
+        backend=adapter.name,
+        versions=versions,
+        errors=sorted(set(errors)),
+        tools_only=not ollama and _can_check_tools(p),
+    )
 
 
 def candidate(p, target):
@@ -161,9 +167,20 @@ def permissions(p):
     return sorted(actions)
 
 
-def evaluate(p, cases, target=None, allowed=(), *, ollama=False, notes=None):
+def evaluate(
+    p, cases, target=None, allowed=(), *, ollama=False, notes=None, tools_only=False
+):
     if not isinstance(cases, list) or not 1 <= len(cases) <= 100:
         raise ValueError("Provide 1–100 test cases.")
+    if tools_only:
+        # Validate and execute the same snapshot, even if the SDK caller edits p.
+        p = copy.deepcopy(p)
+        validate(p.data)
+        if target or ollama or not _can_check_tools(p):
+            raise ValueError(
+                "Tools-only checks require a built-in Python workflow with only "
+                "sequential expense and formatting tools, no comparison or Ollama."
+            )
     other = candidate(p, target) if target else None
     if not set(permissions(p)) <= set(allowed):
         raise ValueError("Review required operations before evaluating.")
@@ -176,6 +193,8 @@ def evaluate(p, cases, target=None, allowed=(), *, ollama=False, notes=None):
             raise ValueError(
                 "Each case needs input and an expected output unless comparing targets."
             )
+    if tools_only:
+        return _evaluate_cases(cases, _tool_runner(p), None, notes)
     with ExitStack() as stack:
         run = _case_runner(stack, p, len(cases), allowed, ollama)
         compare = (
@@ -204,6 +223,33 @@ def _reusable(p):
             for a in builtins()
         )
     )
+
+
+def _can_check_tools(p):
+    return all(s["kind"] == "tool" for s in p.data["steps"]) and _reusable(p)
+
+
+def _tool_runner(p):
+    """Check pure tools without exporting or claiming to exercise the framework."""
+    from .project import project_lock, tree_revision
+
+    with project_lock(p.path):
+        if p.revision != tree_revision(p.path):
+            raise ValueError("Project changed on disk. Reopen before evaluating.")
+    tools = [p.data["tools"][step["tool"]] for step in p.data["steps"]]
+
+    def run(value):
+        try:
+            # Match the worker's JSON boundary and independent decimal context.
+            value = json.loads(json.dumps(value))
+            with localcontext(Context()):
+                for tool in tools:
+                    value = invoke(p.path, tool, value, ())
+            return value
+        except Exception as exc:
+            raise ValueError(f"{type(exc).__name__}: {exc}"[-2500:]) from exc
+
+    return run
 
 
 def _case_runner(stack, project, count, allowed, ollama):
@@ -253,9 +299,9 @@ def _evaluate_cases(cases, run, compare, notes):
             def same(a, b):
                 return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
 
-            row["passed"] = same(actual, case.get("expected", actual)) and same(
-                actual, row.get("candidate", actual)
-            )
+            row["passed"] = (
+                "expected" not in case or same(actual, case["expected"])
+            ) and (not compare or same(actual, row["candidate"]))
             if "expected" in case:
                 row["expected"] = case["expected"]
         except (ValueError, OSError) as exc:

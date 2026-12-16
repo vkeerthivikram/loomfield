@@ -227,6 +227,49 @@ def test_batch_studio_comparison(studio, monkeypatch):
     assert all(not dest.exists() for dest, _ in exports)
 
 
+def test_tools_only_matches_worker(studio, monkeypatch):
+    from loomfield import runner
+
+    project = studio.dispatch("get", {"id": "expense_review"})
+    assert studio.dispatch("readiness", project)["tools_only"]
+    cases = [
+        {"input": {}, "expected": ""},
+        {"input": {"csv": "invalid"}, "expected": ""},
+        {
+            "input": {"csv": "category,amount,currency\nCafé,2.50,eur"},
+            "expected": "EUR · Café: 2.50",
+        },
+        {"input": {"csv": "category,amount,currency\nFood,1,USD"}, "expected": "wrong"},
+    ]
+    request = dict(project, cases=cases)
+    native = studio.dispatch("evaluate", request)
+    monkeypatch.setattr(runner, "_launch", lambda *args: pytest.fail("launched"))
+    quick = studio.dispatch("evaluate", dict(request, options={"tools_only": True}))
+    assert [r["passed"] for r in quick] == [False, False, True, False]
+    for row, reference in zip(quick, native):
+        del row["seconds"], reference["seconds"]
+        assert row == reference
+
+
+def test_tools_only_rejects_unsupported_runs(studio):
+    p = studio.fetch("expense_review")
+    cases = [{"input": {}, "expected": ""}]
+    for opts in ({"target": "langgraph"}, {"ollama": True}):
+        with pytest.raises(ValueError, match="Tools-only"):
+            lab.evaluate(p, cases, tools_only=True, **opts)
+    p.overrides["native.py"] = b"# edited"
+    with pytest.raises(ValueError, match="Tools-only"):
+        lab.evaluate(p, cases, tools_only=True)
+    p.overrides.clear()
+    p.data["tools"]["expense_totals"] = {"kind": "command", "argv": ["echo"]}
+    with pytest.raises(ValueError, match="Tools-only"):
+        lab.evaluate(p, cases, tools_only=True)
+    p = studio.fetch("expense_review")
+    (p.path / "sample.json").write_text("{}")
+    with pytest.raises(ValueError, match="changed on disk"):
+        lab.evaluate(p, cases, tools_only=True)
+
+
 def test_batch_eligibility(studio):
     p = studio.fetch("expense_review")
     assert lab._reusable(p)

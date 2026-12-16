@@ -31,7 +31,10 @@ loomfield doctor ledger
 loomfield preview ledger langgraph
 loomfield migrate ledger langgraph ledger-graph
 loomfield evaluate ledger examples/expenses.json --target langgraph
+loomfield evaluate ledger examples/expenses.json --tools-only
 ```
+
+For a quick check of CSV totals and formatting, select **Fast tool check** under Regression tests or pass `--tools-only`. This runs the same built-in tools in memory, without exporting or starting a framework. It accepts only sequential expense and formatting steps on built-in Python targets, without native edits, pending files, Ollama or target comparisons. Omit the flag to verify the actual export and its dependencies.
 
 A dataset contains 1–100 JSON objects with an input and an expected value. With a target, expected is optional. Comparison uses exact JSON equality with sorted object keys. A mismatch or case failure yields a nonzero exit. Each case runs the workflow again. For multi-case evaluations using only built-in expense and formatting tools, each built-in Python target reuses one exported snapshot and process until the evaluation ends. The first case includes startup time. Agents, custom code, external tools, Ollama and other languages retain per-case processes. Costs and external effects can repeat. Review the exact operations before using repeated `--allow` arguments.
 

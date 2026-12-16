@@ -68,6 +68,11 @@ def main(argv=None):
         if name == "evaluate":
             cmd.add_argument("cases", type=Path)
             cmd.add_argument("--target")
+            cmd.add_argument(
+                "--tools-only",
+                action="store_true",
+                help="Check sequential expense and formatting tools without running the framework",
+            )
     bridge = commands.add_parser(
         "mcp-bridge", help="Expose one trusted stdio MCP tool as a local API tool"
     )
@@ -112,7 +117,13 @@ def main(argv=None):
             if result["errors"]:
                 parser.exit(1)
         elif a.cmd == "evaluate":
-            rows = lab.evaluate(p, json.loads(a.cases.read_text()), a.target, a.allow)
+            rows = lab.evaluate(
+                p,
+                json.loads(a.cases.read_text()),
+                a.target,
+                a.allow,
+                tools_only=a.tools_only,
+            )
             print(json.dumps(rows, indent=2))
             if not all(row["passed"] for row in rows):
                 parser.exit(1)

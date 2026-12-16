@@ -1,4 +1,4 @@
-"""Compare fresh processes with a single worker for the built-in Expense review.
+"""Compare fresh processes, a native worker and tools-only Expense review.
 
 Run from the repository root with python3 -m benchmarks.expense_runtime.
 Requires the cached LangChain environment. Only uses a temporary demo project.
@@ -7,6 +7,7 @@ Requires the cached LangChain environment. Only uses a temporary demo project.
 import os
 import tempfile
 from pathlib import Path
+from statistics import median
 from time import perf_counter
 from unittest.mock import patch
 
@@ -49,6 +50,18 @@ def benchmark(count=100):
             raise RuntimeError("Evaluation rows differ")
         print(
             f"Batch including startup and shutdown: {total:.3f} s ({elapsed / total:.1f}x)"
+        )
+        samples = []
+        for _ in range(7):
+            start = perf_counter()
+            tools = lab.evaluate(project, cases, tools_only=True)
+            samples.append(perf_counter() - start)
+            if batch_without_times(tools) != batch_without_times(batch):
+                raise RuntimeError("Tools-only rows differ")
+        fast = median(samples)
+        print(
+            f"Tools only (no framework, median of 7): {fast * 1000:.2f} ms "
+            f"({total / fast:.1f}x vs native batch)"
         )
 
 

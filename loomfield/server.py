@@ -266,6 +266,7 @@ class Studio:
                 b.get("allow", []),
                 ollama=opts.get("ollama", False),
                 notes=notes,
+                tools_only=opts.get("tools_only") is True,
             )
         if op == "save":
             self.checkpoint(p)
