@@ -1,3 +1,4 @@
+import { CheckItem, Field } from "./editors";
 import { useEffect, useState } from "react";
 import { api, Run, Step, Stored, show, parseValue } from "./model";
 
@@ -162,21 +163,10 @@ export function Lab({
             decline. The run timeout still applies.
           </small>
           {tree(project.steps).map((s) => (
-            <label key={s.id} className="tick">
-              <input
-                type="checkbox"
-                checked={options.breakpoints.includes(s.id)}
-                onChange={(e) =>
-                  change({
-                    ...options,
-                    breakpoints: e.target.checked
-                      ? [...options.breakpoints, s.id]
-                      : options.breakpoints.filter((i) => i !== s.id),
-                  })
-                }
-              />
+            <CheckItem key={s.id} className="tick" item={s.id} selected={options.breakpoints}
+              set={(breakpoints) => change({ ...options, breakpoints })}>
               {s.label} · {s.id}
-            </label>
+            </CheckItem>
           ))}
           <h3>Project memory</h3>
           <small>
@@ -467,24 +457,8 @@ export function Trace({
           <p>
             {usage.input_tokens} input · {usage.output_tokens} output tokens
           </p>
-          <label>
-            USD per million input tokens
-            <input
-              type="number"
-              min="0"
-              value={price}
-              onChange={(e) => setPrice(e.target.value)}
-            />
-          </label>
-          <label>
-            USD per million output tokens
-            <input
-              type="number"
-              min="0"
-              value={out}
-              onChange={(e) => setOut(e.target.value)}
-            />
-          </label>
+          <Field label="USD per million input tokens" type="number" min="0" value={price} set={setPrice} />
+          <Field label="USD per million output tokens" type="number" min="0" value={out} set={setOut} />
           {price && out && (
             <p>
               Estimated cost $

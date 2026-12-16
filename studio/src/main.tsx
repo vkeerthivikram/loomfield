@@ -12,7 +12,7 @@ import {
   Stored,
   Tool,
 } from "./model";
-import { Workflow, ConnectionEditor } from "./editors";
+import { Workflow, ConnectionEditor, Field, Choice } from "./editors";
 import { tree, Canvas, Lab, Trace, defaults } from "./lab";
 import "./style.css";
 
@@ -92,6 +92,10 @@ function Dialog({
     </dialog>
   );
 }
+function runStatus(id: string, run: string) {
+  return api<Run>("status", { id, run });
+}
+
 function App() {
   const [list, setList] = useState<ProjectRow[]>([]),
     [frameworks, setFrameworks] = useState<Framework[]>([]),
@@ -110,19 +114,11 @@ function App() {
     [run, setRun] = useState<Run | null>(null),
     [history, setHistory] = useState<Run[]>([]),
     [allow, setAllowed] = useState<string[]>([]);
-  const [newName, setProjectName] = useState(""),
-    [job, setJob] = useState(""),
-    [exact, setExactPrompt] = useState(""),
-    [template, setTemplate] = useState("blank"),
-    [chosenFramework, setChosenFramework] = useState("");
   const [secretName, setSecretName] = useState("OPENAI_API_KEY"),
     [secretValue, setSecretValue] = useState(""),
     [connections, setConnections] = useState<Record<string, unknown>>({});
-  const [toolName, setToolName] = useState(""),
-    [toolUrl, setToolUrl] = useState(""),
-    [method, setMethod] = useState("GET"),
-    [toolSecret, setToolSecret] = useState(""),
-    [toolDesc, setToolDescription] = useState("");
+  const [method, setMethod] = useState("GET");
+  const [toolSecret, setToolSecret] = useState("");
   const [options, changeOptions] = useState(defaults);
   const fileRef = useRef<HTMLInputElement>(null);
   function receive(p: Stored) {
@@ -200,17 +196,17 @@ function App() {
     await save();
     await open(id);
   }
+  async function loadSource(p: Stored, file?: string) {
+    const response = await api<{ source: string; entry: string }>("source", {
+      ...context(p), file,
+    });
+    setSourceFile(file ?? response.entry);
+    setSource(response.source);
+  }
   async function chooseTab(name: string) {
     const p = await save();
     setTab(name);
-    if (name === "Source") {
-      const response = await api<{ source: string; entry: string }>(
-        "source",
-        context(p),
-      );
-      setSourceFile(response.entry);
-      setSource(response.source);
-    }
+    if (name === "Source") await loadSource(p);
     if (name === "Test") setHistory(await api<Run[]>("history", { id: p.id }));
   }
   async function build(p: Stored, request: string, prompt?: string) {
@@ -226,11 +222,14 @@ function App() {
     }
     setDialog("draft");
   }
-  async function create() {
+  async function create(form: FormData) {
+    const job = String(form.get("job") ?? "");
+    const exact = String(form.get("prompt") ?? "");
+    const chosenFramework = form.get("framework");
     const p = await api<Stored>("create", {
-      name: newName.trim() || "New project",
+      name: String(form.get("projectName") ?? "").trim() || "New project",
       instructions: exact,
-      example: template === "expenses",
+      example: form.get("template") === "expenses",
       ...(chosenFramework ? { backend: chosenFramework } : {}),
     });
     await refresh();
@@ -303,7 +302,7 @@ function App() {
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
-        const r = await api<Run>("status", { id: saved.id, run: run.id });
+        const r = await runStatus(saved.id, run.id);
         if (!alive) return;
         setRun(r);
         if (r.status === "running") timer = setTimeout(poll, 550);
@@ -346,14 +345,7 @@ function App() {
           <button
             className="primary"
             disabled={busy}
-            onClick={() => {
-              setProjectName("");
-              setJob("");
-              setExactPrompt("");
-              setTemplate("blank");
-              setChosenFramework("");
-              setDialog("new");
-            }}
+            onClick={() => setDialog("new")}
           >
             New project
           </button>
@@ -531,9 +523,6 @@ function App() {
                       <button
                         className="quiet"
                         onClick={() => {
-                          setToolName("");
-                          setToolUrl("");
-                          setToolDescription("");
                           setToolSecret("");
                           setDialog("tool");
                         }}
@@ -642,12 +631,7 @@ function App() {
                               className="quiet"
                               onClick={() =>
                                 perform(async () =>
-                                  setRun(
-                                    await api<Run>("status", {
-                                      id: saved.id,
-                                      run: r.id,
-                                    }),
-                                  ),
+                                  setRun(await runStatus(saved.id, r.id)),
                                 )
                               }
                             >
@@ -689,12 +673,7 @@ function App() {
                                 run: run.id,
                                 step,
                               });
-                              setRun(
-                                await api<Run>("status", {
-                                  id: saved.id,
-                                  run: run.id,
-                                }),
-                              );
+                              setRun(await runStatus(saved.id, run.id));
                             })
                           }
                         />
@@ -727,32 +706,11 @@ function App() {
                     in the studio.
                   </p>
                   {saved.custom.length > 0 && (
-                    <label>
-                      Source file
-                      <select
-                        value={sourceFile}
-                        onChange={(e) => {
-                          const file = e.target.value;
-                          perform(async () => {
-                            const data = await api<{ source: string }>(
-                              "source",
-                              { ...context(saved), file },
-                            );
-                            setSourceFile(file);
-                            setSource(data.source);
-                          });
-                        }}
-                      >
-                        {Array.from(
-                          new Set([
-                            activeFramework?.entry ?? "native.py",
-                            ...saved.custom,
-                          ]),
-                        ).map((f) => (
-                          <option key={f}>{f}</option>
-                        ))}
-                      </select>
-                    </label>
+                    <Choice label="Source file" value={sourceFile}
+                      set={(file) => perform(() => loadSource(saved, file))}>
+                      {Array.from(new Set([activeFramework?.entry ?? "native.py", ...saved.custom]))
+                        .map((f) => <option key={f}>{f}</option>)}
+                    </Choice>
                   )}
                   <div className="columns">
                     <pre>{source}</pre>
@@ -776,53 +734,35 @@ function App() {
             className="fields"
             onSubmit={(e) => {
               e.preventDefault();
-              perform(create);
+              const data = new FormData(e.currentTarget);
+              perform(() => create(data));
             }}
           >
             <label>
               Project name
-              <input
-                required
-                autoFocus
-                value={newName}
-                onChange={(e) => setProjectName(e.target.value)}
-              />
+              <input name="projectName" required autoFocus />
             </label>
             <label>
               Framework
-              <select
-                value={chosenFramework}
-                onChange={(event) => setChosenFramework(event.target.value)}
-              >
+              <select name="framework">
                 <option value="">Choose automatically</option>
                 <FrameworkOptions frameworks={frameworks} />
               </select>
             </label>
             <label>
               Start with
-              <select
-                value={template}
-                onChange={(e) => setTemplate(e.target.value)}
-              >
+              <select name="template">
                 <option value="blank">A new agent</option>
                 <option value="expenses">Expense review example</option>
               </select>
             </label>
             <label>
               Describe the job
-              <textarea
-                value={job}
-                onChange={(e) => setJob(e.target.value)}
-                placeholder="What would you like to build?"
-              />
+              <textarea name="job" placeholder="What would you like to build?" />
             </label>
             <details>
               <summary>Supply an exact system prompt</summary>
-              <textarea
-                aria-label="Exact system prompt"
-                value={exact}
-                onChange={(e) => setExactPrompt(e.target.value)}
-              />
+              <textarea name="prompt" aria-label="Exact system prompt" />
             </details>
             <button disabled={busy} className="primary">
               Create project
@@ -912,15 +852,17 @@ function App() {
             className="fields"
             onSubmit={(e) => {
               e.preventDefault();
+              const data = new FormData(e.currentTarget);
+              const toolName = String(data.get("toolName"));
               if (doc.tools[toolName]) {
                 setError("Choose an unused tool name.");
                 return;
               }
               const t: Tool = {
                 kind: "http",
-                url: toolUrl,
+                url: String(data.get("url")),
                 method,
-                description: toolDesc,
+                description: String(data.get("description")),
               };
               if (toolSecret) t.secret = toolSecret;
               update({ tools: { ...doc.tools, [toolName]: t } });
@@ -929,49 +871,22 @@ function App() {
           >
             <label>
               Tool ID
-              <input
-                required
-                pattern="[a-z][a-z0-9_]{0,63}"
-                value={toolName}
-                onChange={(e) => setToolName(e.target.value)}
-              />
+              <input name="toolName" required pattern="[a-z][a-z0-9_]{0,63}" />
             </label>
             <label>
               Description
-              <input
-                required
-                value={toolDesc}
-                onChange={(e) => setToolDescription(e.target.value)}
-              />
+              <input name="description" required />
             </label>
             <label>
               Operation URL
-              <input
-                required
-                type="url"
-                placeholder="https://…"
-                value={toolUrl}
-                onChange={(e) => setToolUrl(e.target.value)}
-              />
+              <input name="url" required type="url" placeholder="https://…" />
             </label>
-            <label>
-              Method
-              <select
-                value={method}
-                onChange={(e) => setMethod(e.target.value)}
-              >
-                {["GET", "POST", "PUT", "PATCH", "DELETE"].map((v) => (
-                  <option key={v}>{v}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Bearer credential name (optional)
-              <input
-                value={toolSecret}
-                onChange={(e) => setToolSecret(e.target.value.toLowerCase())}
-              />
-            </label>
+            <Choice label="Method" value={method} set={setMethod}>
+              {["GET", "POST", "PUT", "PATCH", "DELETE"].map((v) => (
+                <option key={v}>{v}</option>
+              ))}
+            </Choice>
+            <Field label="Bearer credential name (optional)" value={toolSecret} set={(v) => setToolSecret(v.toLowerCase())} />
             <button className="primary">Add tool</button>
           </form>
         </Dialog>
@@ -999,22 +914,8 @@ function App() {
                 . AWS uses your local profile. Coding assistants use their
                 official CLI.
               </p>
-              <label>
-                Credential name
-                <input
-                  value={secretName}
-                  onChange={(e) => setSecretName(e.target.value)}
-                />
-              </label>
-              <label>
-                Secret
-                <input
-                  type="password"
-                  autoComplete="off"
-                  value={secretValue}
-                  onChange={(e) => setSecretValue(e.target.value)}
-                />
-              </label>
+              <Field label="Credential name" value={secretName} set={setSecretName} />
+              <Field label="Secret" value={secretValue} set={setSecretValue} type="password" autoComplete="off" />
               <button
                 disabled={!secretValue || busy}
                 onClick={() =>

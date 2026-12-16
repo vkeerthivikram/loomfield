@@ -29,16 +29,7 @@ def execute(dest, backend, value, allowed=(), cancel=None, event=None, *, option
     launch = _launch(dest, backend)
     if event:
         event({"event": "Preparing locked dependencies", "name": backend})
-    if launch.prepare:
-        _process(
-            dest,
-            launch.prepare,
-            os.environ.copy(),
-            None,
-            cancel,
-            None,
-            expect_result=False,
-        )
+    _prepare(dest, launch, cancel)
     env = {**os.environ, **launch.environment}
     env.pop("LOOMFIELD_INSPECT", None)
     if options:
@@ -74,35 +65,21 @@ def verify_javascript(destination, backend, tools):
     verifier = destination / "verify_tools.ts"
     verifier.write_bytes((TYPESCRIPT.bundle / verifier.name).read_bytes())
     launch = TYPESCRIPT.launch(destination, backend, "")
-    _process(
-        destination,
-        launch.prepare,
-        os.environ.copy(),
-        None,
-        None,
-        None,
-        expect_result=False,
-    )
+    _prepare(destination, launch)
     return _process(
         destination,
         (launch.command[0], verifier.name),
         os.environ.copy(),
         json.dumps(tools),
-        None,
-        None,
     )["result"]
 
 
-def _process(dest, argv, env, data, cancel, event, *, expect_result=True):
-    events = []
-    result = []
-    errors = []
-    start = time.monotonic()
-    proc = subprocess.Popen(
+def _spawn(dest, argv, env, stdin=subprocess.PIPE):
+    return subprocess.Popen(
         argv,
         cwd=dest,
         env=env,
-        stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL,
+        stdin=stdin,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -110,6 +87,23 @@ def _process(dest, argv, env, data, cancel, event, *, expect_result=True):
         errors="replace",
         start_new_session=os.name != "nt",
         creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+    )
+
+
+def _prepare(dest, launch, cancel=None):
+    if launch.prepare:
+        _process(
+            dest, launch.prepare, os.environ.copy(), None, cancel, expect_result=False
+        )
+
+
+def _process(dest, argv, env, data, cancel=None, event=None, *, expect_result=True):
+    events = []
+    result = []
+    errors = []
+    start = time.monotonic()
+    proc = _spawn(
+        dest, argv, env, subprocess.PIPE if data is not None else subprocess.DEVNULL
     )
 
     def read():
@@ -180,19 +174,7 @@ def evaluation_worker(dest, backend):
     launch = _launch(dest, backend)
     env = {**os.environ, **launch.environment}
     env.pop("LOOMFIELD_INSPECT", None)
-    with subprocess.Popen(
-        [*launch.command, "--worker"],
-        cwd=dest,
-        env=env,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        start_new_session=os.name != "nt",
-        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
-    ) as proc:
+    with _spawn(dest, [*launch.command, "--worker"], env) as proc:
 
         def request(value):
             # Cover both the input write and the read, including framework startup.

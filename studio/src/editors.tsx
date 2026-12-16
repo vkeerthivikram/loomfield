@@ -8,6 +8,52 @@ import {
   parseValue,
   show,
 } from "./model";
+type FieldProps = {
+  label: string;
+  value: string | undefined;
+  set: (value: string) => void;
+};
+
+export function Field({ label, value, set, ...props }: FieldProps & React.ComponentProps<"input">) {
+  return (
+    <label>
+      {label}
+      <input {...props} value={value} onChange={(e) => set(e.target.value)} />
+    </label>
+  );
+}
+
+export function Choice({ label, value, set, children }: React.PropsWithChildren<FieldProps>) {
+  return (
+    <label>
+      {label}
+      <select value={value} onChange={(e) => set(e.target.value)}>
+        {children}
+      </select>
+    </label>
+  );
+}
+
+export function CheckItem({ item, selected, set, children, className }: React.PropsWithChildren<{
+  item: string;
+  selected: string[];
+  set: (items: string[]) => void;
+  className: string;
+}>) {
+  return (
+    <label className={className}>
+      <input
+        type="checkbox"
+        checked={selected.includes(item)}
+        onChange={(e) => set(e.target.checked
+          ? [...selected, item]
+          : selected.filter((v) => v !== item))}
+      />
+      {children}
+    </label>
+  );
+}
+
 export function ConnectionEditor({
   value,
   author,
@@ -24,12 +70,8 @@ export function ConnectionEditor({
     : (runtimeProviders ?? ["openai", "anthropic", "bedrock"]);
   return (
     <div className="fields">
-      <label>
-        Provider
-        <select
-          value={value.provider}
-          onChange={(e) => onChange({ provider: e.target.value, model: "" })}
-        >
+      <Choice label="Provider" value={value.provider}
+        set={(provider) => onChange({ provider, model: "" })}>
           {!providers.includes(value.provider) && (
             <option value={value.provider} disabled>
               {names[value.provider]} (unsupported here)
@@ -40,36 +82,16 @@ export function ConnectionEditor({
               {names[p]}
             </option>
           ))}
-        </select>
-      </label>
-      <label>
-        Model ID
-        <input
-          value={value.model}
-          placeholder={
-            providers.indexOf(value.provider) > 2
-              ? "CLI default"
-              : "Enter a model ID"
-          }
-          onChange={(e) => onChange({ ...value, model: e.target.value })}
-        />
-      </label>
+      </Choice>
+      <Field label="Model ID" value={value.model}
+        placeholder={providers.indexOf(value.provider) > 2 ? "CLI default" : "Enter a model ID"}
+        set={(model) => onChange({ ...value, model })} />
       {value.provider === "bedrock" && (
         <>
-          <label>
-            AWS profile
-            <input
-              value={value.profile || ""}
-              onChange={(e) => onChange({ ...value, profile: e.target.value })}
-            />
-          </label>
-          <label>
-            AWS region
-            <input
-              value={value.region || ""}
-              onChange={(e) => onChange({ ...value, region: e.target.value })}
-            />
-          </label>
+          <Field label="AWS profile" value={value.profile || ""}
+            set={(profile) => onChange({ ...value, profile })} />
+          <Field label="AWS region" value={value.region || ""}
+            set={(region) => onChange({ ...value, region })} />
         </>
       )}
     </div>
@@ -92,10 +114,11 @@ export function Workflow({
   function put(i: number, s: Step) {
     onChange(steps.map((v, j) => (j === i ? s : v)));
   }
-  function move(i: number, offset: number) {
-    const copy = [...steps];
-    [copy[i], copy[i + offset]] = [copy[i + offset], copy[i]];
-    onChange(copy);
+  function move(from: number, to: number) {
+    const next = [...steps];
+    const [item] = next.splice(from, 1);
+    next.splice(to, 0, item);
+    onChange(next);
   }
   return (
     <div className="flow">
@@ -122,11 +145,8 @@ export function Workflow({
               e.preventDefault();
               const from = drag.current;
               if (from === null) return;
-              const next = [...steps];
-              const [item] = next.splice(from, 1);
-              next.splice(i, 0, item);
               drag.current = null;
-              onChange(next);
+              move(from, i);
             }}
             className={"node " + (active === s.id ? "active" : "")}
             onClick={() => setActive(active === s.id ? "" : s.id)}
@@ -145,25 +165,12 @@ export function Workflow({
           </button>
           {active === s.id && (
             <div className="node-editor fields">
-              <label>
-                Step name
-                <input
-                  value={s.label}
-                  onChange={(e) => put(i, { ...s, label: e.target.value })}
-                />
-              </label>
+              <Field label="Step name" value={s.label}
+                set={(label) => put(i, { ...s, label })} />
               {s.kind === "tool" && (
-                <label>
-                  Tool
-                  <select
-                    value={s.tool}
-                    onChange={(e) => put(i, { ...s, tool: e.target.value })}
-                  >
-                    {Object.keys(tools).map((t) => (
-                      <option key={t}>{t}</option>
-                    ))}
-                  </select>
-                </label>
+                <Choice label="Tool" value={s.tool} set={(tool) => put(i, { ...s, tool })}>
+                  {Object.keys(tools).map((t) => <option key={t}>{t}</option>)}
+                </Choice>
               )}
               {["agent", "assistant"].includes(s.kind) && (
                 <label>
@@ -182,55 +189,25 @@ export function Workflow({
               )}
               {s.kind === "agent" &&
                 Object.keys(tools).map((n) => (
-                  <label key={n} className="check">
-                    <input
-                      type="checkbox"
-                      checked={s.tools?.includes(n) || false}
-                      onChange={(e) =>
-                        put(i, {
-                          ...s,
-                          tools: e.target.checked
-                            ? [...(s.tools || []), n]
-                            : (s.tools || []).filter((v) => v !== n),
-                        })
-                      }
-                    />
+                  <CheckItem key={n} className="check" item={n} selected={s.tools ?? []}
+                    set={(tools) => put(i, { ...s, tools })}>
                     {n}
-                  </label>
+                  </CheckItem>
                 ))}
               {s.kind === "assistant" && (
-                <label>
-                  Assistant
-                  <select
-                    value={s.provider}
-                    onChange={(e) => put(i, { ...s, provider: e.target.value })}
-                  >
-                    {["codex", "copilot", "claude"].map((k) => (
-                      <option key={k} value={k}>
-                        {names[k]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <Choice label="Assistant" value={s.provider}
+                  set={(provider) => put(i, { ...s, provider })}>
+                  {["codex", "copilot", "claude"].map((k) => (
+                    <option key={k} value={k}>{names[k]}</option>
+                  ))}
+                </Choice>
               )}
               {["branch", "loop"].includes(s.kind) && (
                 <>
-                  <label>
-                    Input field
-                    <input
-                      value={s.field}
-                      onChange={(e) => put(i, { ...s, field: e.target.value })}
-                    />
-                  </label>
-                  <label>
-                    Equals
-                    <input
-                      value={show(s.equals)}
-                      onChange={(e) =>
-                        put(i, { ...s, equals: parseValue(e.target.value) })
-                      }
-                    />
-                  </label>
+                  <Field label="Input field" value={s.field}
+                    set={(field) => put(i, { ...s, field })} />
+                  <Field label="Equals" value={show(s.equals)}
+                    set={(v) => put(i, { ...s, equals: parseValue(v) })} />
                 </>
               )}
               {s.kind === "loop" && (
@@ -298,12 +275,12 @@ export function Workflow({
                 </button>
               )}
               <div className="row">
-                <button disabled={!i} onClick={() => move(i, -1)}>
+                <button disabled={!i} onClick={() => move(i, i - 1)}>
                   Move up
                 </button>
                 <button
                   disabled={i === steps.length - 1}
-                  onClick={() => move(i, 1)}
+                  onClick={() => move(i, i + 1)}
                 >
                   Move down
                 </button>

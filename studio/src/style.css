@@ -319,15 +319,6 @@ small,
   justify-content: flex-end;
   margin-top: 1rem;
 }
-.overlay {
-  position: fixed;
-  inset: 0;
-  background: #17251b50;
-  display: grid;
-  place-items: center;
-  padding: 1rem;
-  z-index: 2;
-}
 dialog {
   position: relative;
   display: block;
@@ -381,18 +372,12 @@ summary {
 .toolrow small {
   display: block;
 }
-.unavailable {
-  padding: 2rem;
-}
 .testinput {
   height: 160px;
 }
 .stack {
   display: grid;
   gap: 0.8rem;
-}
-button.danger {
-  color: #843e2e;
 }
 .panel > .flow {
   max-width: 88%;
@@ -519,8 +504,7 @@ dialog::backdrop {
   min-height: 12rem;
   font: 0.84rem/1.5 monospace;
 }
-.trace details,
-.sourceStep {
+.trace details {
   border-left: 3px solid var(--line);
   padding: 0.7rem;
   margin: 0.5rem 0;
@@ -540,7 +524,6 @@ dialog::backdrop {
   cursor: grab;
 }
 .lab summary,
-.sourceStep summary,
 .trace summary {
   cursor: pointer;
   overflow-wrap: anywhere;
