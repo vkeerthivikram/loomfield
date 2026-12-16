@@ -18,11 +18,22 @@ def main():
         default=[],
         help="Exact operation displayed by the project",
     )
+    parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     root = Path(__file__).resolve().parent
     os.environ.setdefault("CREWAI_DISABLE_TELEMETRY", "true")
     os.environ.setdefault("OTEL_SDK_DISABLED", "true")
     from native import run
+
+    if args.worker:
+        for line in sys.stdin:
+            try:
+                result = run(json.loads(line), args.allow)
+                print("LOOMFIELD_RESULT " + json.dumps(result), flush=True)
+            except Exception as exc:
+                error = f"{type(exc).__name__}: {exc}"
+                print("LOOMFIELD_ERROR " + json.dumps(error[-2500:]), flush=True)
+        return
 
     src = (
         sys.stdin.read()

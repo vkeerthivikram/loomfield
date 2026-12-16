@@ -6,8 +6,11 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 import time
+from contextlib import ExitStack
 from importlib.metadata import entry_points
+from pathlib import Path
 
 from .bundle.connections import secret
 from .bundle.toolkit import effect
@@ -173,6 +176,67 @@ def evaluate(p, cases, target=None, allowed=(), *, ollama=False, notes=None):
             raise ValueError(
                 "Each case needs input and an expected output unless comparing targets."
             )
+    with ExitStack() as stack:
+        run = _case_runner(stack, p, len(cases), allowed, ollama)
+        compare = (
+            _case_runner(stack, other, len(cases), allowed, ollama) if other else None
+        )
+        return _evaluate_cases(cases, run, compare, notes)
+
+
+def _reusable(p):
+    from .framework_catalog import builtins
+    from .targets import PythonTarget
+
+    return (
+        not p.overrides
+        and not p.custom_backend
+        and not p.pending
+        and all(
+            t["kind"] in {"expenses", "format_totals"} for t in p.data["tools"].values()
+        )
+        and all(
+            s["kind"] in {"tool", "branch", "loop", "parallel"}
+            for s in step_tree(p.data["steps"])
+        )
+        and any(
+            a.name == p.data["backend"] and isinstance(a.target, PythonTarget)
+            for a in builtins()
+        )
+    )
+
+
+def _case_runner(stack, project, count, allowed, ollama):
+    from .runner import evaluation_worker
+
+    def isolated(value):
+        return project.run(value, allowed, ollama=ollama)
+
+    if count < 2 or ollama or not _reusable(project):
+        return isolated
+
+    worker = None
+
+    def run(value):
+        nonlocal worker
+        # Start lazily so export failures remain case errors and unused targets stay idle.
+        if worker is None:
+            root = stack.enter_context(tempfile.TemporaryDirectory())
+            dest = project.export(Path(root) / "project")
+            worker = stack.enter_context(
+                evaluation_worker(dest, project.data["backend"])
+            )
+        try:
+            return worker(value)
+        except OSError:
+            # Never retry a failed case. Isolate subsequent runs after a broken pipe.
+            worker = isolated
+            raise
+
+    return run
+
+
+def _evaluate_cases(cases, run, compare, notes):
     rows = []
     for i, case in enumerate(cases):
         start = time.monotonic()
@@ -181,10 +245,10 @@ def evaluate(p, cases, target=None, allowed=(), *, ollama=False, notes=None):
             value = (
                 augment(case["input"], notes) if notes is not None else case["input"]
             )
-            actual = p.run(value, allowed, ollama=ollama)
+            actual = run(value)
             row["actual"] = actual
-            if other:
-                row["candidate"] = other.run(value, allowed, ollama=ollama)
+            if compare:
+                row["candidate"] = compare(value)
 
             def same(a, b):
                 return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)

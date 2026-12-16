@@ -6,6 +6,7 @@ import signal
 import subprocess
 import threading
 import time
+from contextlib import contextmanager
 
 from .adapters import adapters
 from .project import digest
@@ -25,11 +26,7 @@ def stop_tree(proc):
 
 
 def execute(dest, backend, value, allowed=(), cancel=None, event=None, *, options=None):
-    target = adapters()[backend].target
-    lock_hash = digest(
-        b"".join((dest / name).read_bytes() for name in target.dependencies)
-    )[:16]
-    launch = target.launch(dest, backend, lock_hash)
+    launch = _launch(dest, backend)
     if event:
         event({"event": "Preparing locked dependencies", "name": backend})
     if launch.prepare:
@@ -167,3 +164,72 @@ def _process(dest, argv, env, data, cancel, event, *, expect_result=True):
             proc.wait()
         reader.join(timeout=1)
         proc.stdout.close()
+
+
+def _launch(dest, backend):
+    target = adapters()[backend].target
+    lock_hash = digest(
+        b"".join((dest / name).read_bytes() for name in target.dependencies)
+    )[:16]
+    return target.launch(dest, backend, lock_hash)
+
+
+@contextmanager
+def evaluation_worker(dest, backend):
+    """Serve sequential, stateless cases from a single Python export."""
+    launch = _launch(dest, backend)
+    env = {**os.environ, **launch.environment}
+    env.pop("LOOMFIELD_INSPECT", None)
+    with subprocess.Popen(
+        [*launch.command, "--worker"],
+        cwd=dest,
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        start_new_session=os.name != "nt",
+        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+    ) as proc:
+
+        def request(value):
+            # Cover both the input write and the read, including framework startup.
+            expired = threading.Event()
+
+            def timeout():
+                expired.set()
+                stop_tree(proc)
+
+            timer = threading.Timer(900, timeout)
+            timer.start()
+            try:
+                print(json.dumps(value), file=proc.stdin, flush=True)
+                errors = []
+                for line in proc.stdout:
+                    if line.startswith("LOOMFIELD_RESULT "):
+                        return json.loads(line[17:])
+                    if line.startswith("LOOMFIELD_ERROR "):
+                        raise ValueError(json.loads(line[16:]))
+                    if not line.startswith("LOOMFIELD_EVENT "):
+                        errors.append(line.rstrip()[:1000])
+                        del errors[:-8]
+                raise OSError(
+                    "\n".join(errors)[-2500:] or "Worker exited without a result"
+                )
+            finally:
+                timer.cancel()
+                timer.join()
+                if expired.is_set():
+                    raise OSError("Run exceeded 15 minutes")
+
+        try:
+            yield request
+        finally:
+            try:
+                proc.stdin.close()
+                proc.wait(timeout=2)
+            except (BrokenPipeError, subprocess.TimeoutExpired):
+                if proc.poll() is None:
+                    stop_tree(proc)

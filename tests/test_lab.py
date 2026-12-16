@@ -195,3 +195,70 @@ def test_docker_context(tmp_path, target, cmd):
     recipe = (root / "Dockerfile").read_text()
     assert cmd in recipe and "USER 65532" in recipe
     assert Project.open(root).data == p.data
+
+
+def test_batch_studio_comparison(studio, monkeypatch):
+    from loomfield import runner
+
+    exports = []
+    launch = runner._launch
+
+    def track(dest, backend):
+        exports.append((dest, backend))
+        return launch(dest, backend)
+
+    monkeypatch.setattr(runner, "_launch", track)
+    project = studio.dispatch("get", {"id": "expense_review"})
+    cases = [
+        {
+            "input": {"csv": "category,amount,currency\nCafé,2,EUR"},
+            "expected": "EUR · Café: 2",
+        },
+        {"input": {"csv": "invalid"}},
+        {
+            "input": {"csv": "category,amount,currency\nFood,5,USD"},
+            "expected": "USD · Food: 5",
+        },
+    ]
+    rows = studio.dispatch("evaluate", dict(project, cases=cases, target="langgraph"))
+    assert [row["passed"] for row in rows] == [True, False, True]
+    assert "CSV needs" in rows[1]["error"]
+    assert [backend for _, backend in exports] == ["langchain", "langgraph"]
+    assert all(not dest.exists() for dest, _ in exports)
+
+
+def test_batch_eligibility(studio):
+    p = studio.fetch("expense_review")
+    assert lab._reusable(p)
+    assert not lab._reusable(lab.candidate(p, "langchain_ts"))
+    p.overrides["native.py"] = b"# edited"
+    assert not lab._reusable(p)
+    p.overrides.clear()
+    p.data["tools"]["custom"] = {"kind": "python"}
+    assert not lab._reusable(p)
+    del p.data["tools"]["custom"]
+    p.data["steps"] = [{"kind": "parallel", "paths": [[{"kind": "agent"}]]}]
+    assert not lab._reusable(p)
+
+
+def test_worker_exit_isolates_next_case(studio, monkeypatch):
+    from contextlib import contextmanager
+
+    from loomfield import runner
+
+    @contextmanager
+    def broken(dest, backend):
+        def fail(value):
+            raise BrokenPipeError("lost worker")
+
+        yield fail
+
+    monkeypatch.setattr(runner, "evaluation_worker", broken)
+    p = studio.fetch("expense_review")
+    case = {
+        "input": {"csv": "category,amount,currency\nFood,1,USD"},
+        "expected": "USD · Food: 1",
+    }
+    rows = lab.evaluate(p, [case, case])
+    assert rows[0]["error"] == "lost worker"
+    assert rows[1]["passed"]
